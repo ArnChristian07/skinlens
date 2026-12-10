@@ -330,6 +330,8 @@ export default function Derma() {
                     website: extra?.website ?? "",
                     hours: extra?.hours ?? "",
                     description: extra?.description ?? "",
+                    timezone: extra?.timezone ?? "",
+                    slotMinutes: extra?.slotMinutes != null ? String(extra.slotMinutes) : "",
                     isCustom: "1",
                   },
                 })

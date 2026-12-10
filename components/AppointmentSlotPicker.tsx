@@ -6,12 +6,13 @@ import { theme } from "@/lib/theme";
 import { getTakenSlots, overlapsTakenSlot, SLOT_MINUTES } from "@/lib/db/appointments";
 import {
   firstOpenDay,
-  formatMinutes,
+  formatDayRanges,
   formatSlotTime,
-  hoursForDay,
   isSameDay,
+  minutesInTimeZone,
   openSlotsForDay,
   parseClinicHours,
+  quickTestSlot,
   slotsForDay,
   startOfDay,
   upcomingDays,
@@ -57,6 +58,8 @@ export function AppointmentSlotPicker({
   bookedTimes,
   heldTimes = EMPTY,
   requestedAt = null,
+  slotMinutes = SLOT_MINUTES,
+  timeZone = null,
 }: {
   clinicId: string;
   doctorId: string | null;
@@ -77,22 +80,39 @@ export function AppointmentSlotPicker({
   heldTimes?: Date[];
   /** The time this patient asked for — marked in the grid. */
   requestedAt?: Date | null;
+  /** Clinic slot duration in minutes (defaults to SLOT_MINUTES). */
+  slotMinutes?: number;
+  /** Clinic IANA timezone (defaults to device local time). */
+  timeZone?: string | null;
 }) {
   const isDoctor = viewer === "doctor";
   const external = bookedTimes !== undefined;
   const hours = useMemo(() => parseClinicHours(hoursText), [hoursText]);
+  const slotOpts = useMemo(
+    () => ({ slotMinutes, timeZone: timeZone ?? undefined }),
+    [slotMinutes, timeZone],
+  );
   // Captured once per mount: the strip doesn't need to roll over at midnight while open.
   const [now] = useState(() => new Date());
   const days = useMemo(() => upcomingDays(windowDays, now), [windowDays, now]);
   const [day, setDay] = useState<Date>(() =>
-    value ? startOfDay(value) : firstOpenDay(hours, now),
+    value ? startOfDay(value) : firstOpenDay(hours, now, slotOpts),
   );
+  const [quickSlot, setQuickSlot] = useState<Date>(() => quickTestSlot());
+  const [quickPickedMs, setQuickPickedMs] = useState<number | null>(null);
   // Follow a value set from outside (e.g. "Use requested time") onto its day.
   const [seenValue, setSeenValue] = useState(value);
   if (value !== seenValue) {
     setSeenValue(value);
     if (value && !isSameDay(value, day)) setDay(startOfDay(value));
   }
+
+  useEffect(() => {
+    const id = setInterval(() => {
+      setQuickSlot(quickTestSlot());
+    }, 15_000);
+    return () => clearInterval(id);
+  }, []);
 
   // Taken times for the visible day, tagged with the lookup they answer.
   const takenKey = `${clinicId}|${doctorId ?? ""}|${day.toDateString()}|${refreshKey}`;
@@ -116,19 +136,42 @@ export function AppointmentSlotPicker({
         setTaken({ key: takenKey, slots });
         // A doctor switch can make the already-picked time unavailable.
         const v = valueRef.current;
-        if (v && isSameDay(v, day) && overlapsTakenSlot(v, slots)) onChangeRef.current(null);
+        if (v && isSameDay(v, day) && overlapsTakenSlot(v, slots, slotMinutes)) {
+          onChangeRef.current(null);
+        }
       });
     return () => {
       active = false;
     };
-  }, [clinicId, doctorId, day, takenKey, excludeId, external]);
+  }, [clinicId, doctorId, day, takenKey, excludeId, external, slotMinutes]);
 
   const takenSlots = bookedTimes ?? (taken?.key === takenKey ? taken.slots : []);
   const checking = !external && taken?.key !== takenKey;
-  const slots = openSlotsForDay(day, hours, new Date());
+  const slots = openSlotsForDay(day, hours, new Date(), slotOpts);
   const closed = hours.closedDays.includes(day.getDay());
-  const dayHours = hoursForDay(day, hours);
-  const dayHadSlots = slotsForDay(day, hours).length > 0;
+  const dayHoursLabel = formatDayRanges(day, hours);
+  const dayHadSlots = slotsForDay(day, hours, slotOpts).length > 0;
+
+  const isQuickSelected =
+    value !== null && quickPickedMs !== null && value.getTime() === quickPickedMs;
+  const displayQuickSlot = isQuickSelected ? value : quickSlot;
+  const isQuickMine = overlapsTakenSlot(displayQuickSlot, ownTimes, slotMinutes);
+  const isQuickTaken =
+    isQuickMine ||
+    (isSameDay(displayQuickSlot, day) &&
+      overlapsTakenSlot(displayQuickSlot, takenSlots, slotMinutes));
+
+  const handleQuickPress = () => {
+    if (isQuickSelected) {
+      setQuickPickedMs(null);
+      onChange(null);
+      return;
+    }
+    const fresh = quickTestSlot(new Date());
+    setQuickSlot(fresh);
+    setQuickPickedMs(fresh.getTime());
+    onChange(fresh);
+  };
 
   const monthLabel = day.toLocaleDateString("en-US", { month: "long", year: "numeric" });
 
@@ -140,9 +183,7 @@ export function AppointmentSlotPicker({
           {monthLabel}
         </Text>
         <Text className="text-xs" style={{ color: theme.colors.muted }}>
-          {dayHours
-            ? `${formatMinutes(dayHours.openMin)} – ${formatMinutes(dayHours.closeMin)}`
-            : "Closed"}
+          {dayHoursLabel ?? "Closed"}
         </Text>
       </View>
 
@@ -154,7 +195,7 @@ export function AppointmentSlotPicker({
       >
         {days.map((d) => {
           const isClosed = hours.closedDays.includes(d.getDay());
-          const noneLeft = !isClosed && openSlotsForDay(d, hours, now).length === 0;
+          const noneLeft = !isClosed && openSlotsForDay(d, hours, now, slotOpts).length === 0;
           const disabled = isClosed || noneLeft;
           const selected = isSameDay(d, day);
           const hasPick = value !== null && isSameDay(d, value);
@@ -216,6 +257,74 @@ export function AppointmentSlotPicker({
         })}
       </ScrollView>
 
+      {/* Quick Test */}
+      <View className="flex-col gap-2">
+        <Text
+          className="text-[11px] font-bold uppercase"
+          style={{ color: theme.colors.muted, letterSpacing: 0.8 }}
+        >
+          Quick Test
+        </Text>
+        <View className="flex-row flex-wrap" style={{ gap: 8 }}>
+          <Pressable
+            disabled={isQuickTaken}
+            onPress={handleQuickPress}
+            accessibilityRole="button"
+            accessibilityState={{ selected: isQuickSelected, disabled: isQuickTaken }}
+            accessibilityLabel={`Quick Test, ${formatSlotTime(displayQuickSlot, timeZone)}, in 1 minute${
+              isQuickMine
+                ? isDoctor
+                  ? ", patient has another visit then"
+                  : ", you have a visit then"
+                : isQuickTaken
+                  ? ", booked"
+                  : ""
+            }`}
+            className="items-center justify-center rounded-xl active:opacity-80"
+            style={{
+              width: "31.3%",
+              paddingVertical: 6,
+              minHeight: 44,
+              backgroundColor: isQuickSelected
+                ? theme.colors.primary
+                : isQuickTaken
+                  ? "#F3F4F6"
+                  : theme.colors.card,
+              borderWidth: 1,
+              borderColor: isQuickSelected
+                ? theme.colors.primary
+                : isQuickTaken
+                  ? "#F3F4F6"
+                  : theme.colors.cardBorder,
+            }}
+          >
+            <Text
+              className="text-[13px] font-semibold"
+              style={{
+                color: isQuickSelected
+                  ? "#FFFFFF"
+                  : isQuickTaken
+                    ? theme.colors.faint
+                    : theme.colors.ink,
+                textDecorationLine: isQuickTaken ? "line-through" : "none",
+              }}
+            >
+              {formatSlotTime(displayQuickSlot, timeZone)}
+            </Text>
+            <Text
+              className="text-[9px] font-bold uppercase"
+              numberOfLines={1}
+              style={{
+                letterSpacing: 0.4,
+                color: isQuickSelected ? "rgba(255,255,255,0.85)" : theme.colors.muted,
+              }}
+            >
+              In 1 min
+            </Text>
+          </Pressable>
+        </View>
+      </View>
+
       {/* Slots */}
       {closed ? (
         <EmptySlots copy="The clinic is closed on this day. Pick another date." />
@@ -231,7 +340,7 @@ export function AppointmentSlotPicker({
         <View className="flex-col gap-4">
           {PERIODS.map((p) => {
             const inPeriod = slots.filter((s) => {
-              const m = s.getHours() * 60 + s.getMinutes();
+              const m = minutesInTimeZone(s, timeZone);
               return m >= p.from && m < p.to;
             });
             if (inPeriod.length === 0) return null;
@@ -245,12 +354,15 @@ export function AppointmentSlotPicker({
                 </Text>
                 <View className="flex-row flex-wrap" style={{ gap: 8 }}>
                   {inPeriod.map((s) => {
-                    const isMine = overlapsTakenSlot(s, ownTimes);
-                    const isTaken = isMine || overlapsTakenSlot(s, takenSlots);
+                    const isMine = overlapsTakenSlot(s, ownTimes, slotMinutes);
+                    const isTaken = isMine || overlapsTakenSlot(s, takenSlots, slotMinutes);
                     const selected = value !== null && value.getTime() === s.getTime();
-                    const isRequested = !isTaken && requestedAt !== null && inSlot(requestedAt, s);
-                    const isHeld = !isTaken && !isRequested && overlapsTakenSlot(s, heldTimes);
+                    const isRequested =
+                      !isTaken && requestedAt !== null && inSlot(requestedAt, s, slotMinutes);
+                    const isHeld =
+                      !isTaken && !isRequested && overlapsTakenSlot(s, heldTimes, slotMinutes);
                     const caption = isRequested ? "Requested" : isHeld ? "Other request" : null;
+                    const slotLabel = formatSlotTime(s, timeZone);
                     return (
                       <Pressable
                         key={s.getTime()}
@@ -258,7 +370,7 @@ export function AppointmentSlotPicker({
                         onPress={() => onChange(selected ? null : s)}
                         accessibilityRole="button"
                         accessibilityState={{ selected, disabled: isTaken }}
-                        accessibilityLabel={`${formatSlotTime(s)}${
+                        accessibilityLabel={`${slotLabel}${
                           isMine
                             ? isDoctor
                               ? ", patient has another visit then"
@@ -306,7 +418,7 @@ export function AppointmentSlotPicker({
                             textDecorationLine: isTaken ? "line-through" : "none",
                           }}
                         >
-                          {formatSlotTime(s)}
+                          {slotLabel}
                         </Text>
                         {caption ? (
                           <Text
@@ -354,10 +466,10 @@ export function AppointmentSlotPicker({
   );
 }
 
-/** `at` falls inside the 30-minute slot starting at `slot`. */
-function inSlot(at: Date, slot: Date): boolean {
+/** `at` falls inside the slot starting at `slot`. */
+function inSlot(at: Date, slot: Date, slotMinutes: number = SLOT_MINUTES): boolean {
   const diff = at.getTime() - slot.getTime();
-  return diff >= 0 && diff < SLOT_MINUTES * 60 * 1000;
+  return diff >= 0 && diff < slotMinutes * 60 * 1000;
 }
 
 function EmptySlots({ copy }: { copy: string }) {

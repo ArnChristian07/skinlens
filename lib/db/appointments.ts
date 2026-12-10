@@ -17,9 +17,8 @@ export function isPendingStatus(status: AppointmentStatus): boolean {
   return status === "requested" || status === "needs_reschedule";
 }
 
-/** Length of one visit slot. Mirrors `appointment_slot_length()` in the 0015 migration. */
+/** Length of one visit slot. Mirrors `appointment_slot_length()` / `clinic_slot_length()` on the server. */
 export const SLOT_MINUTES = 30;
-const SLOT_MS = SLOT_MINUTES * 60 * 1000;
 
 /**
  * When "Mark as done" unlocks: the visit's scheduled time. Null when the row isn't a scheduled visit.
@@ -66,6 +65,10 @@ export type DoctorProfile = {
   clinicLongitude: number | null;
   /** Clinic opening-hours text ("" when unknown) — lays out the booking grid. */
   clinicHours: string;
+  /** Clinic IANA timezone ("" when unset / pre-0021). */
+  clinicTimezone: string;
+  /** Clinic visit slot length in minutes (defaults to SLOT_MINUTES). */
+  clinicSlotMinutes: number;
   displayName: string;
   specialty: string;
 };
@@ -167,12 +170,21 @@ export async function getMyDoctorProfile(): Promise<DoctorProfile | null> {
   let clinicLatitude: number | null = null;
   let clinicLongitude: number | null = null;
   let clinicHours = "";
+  let clinicTimezone = "";
+  let clinicSlotMinutes = SLOT_MINUTES;
   try {
-    const { data: c } = await supabase
+    let { data: c, error: cError } = await supabase
       .from("clinics")
-      .select("name, address, latitude, longitude, hours")
+      .select("name, address, latitude, longitude, hours, timezone, slot_minutes")
       .eq("id", d.clinic_id)
       .maybeSingle();
+    if (cError && isMissingColumnError(cError)) {
+      ({ data: c } = await supabase
+        .from("clinics")
+        .select("name, address, latitude, longitude, hours")
+        .eq("id", d.clinic_id)
+        .maybeSingle());
+    }
     if (c) {
       const row = c as {
         name: string;
@@ -180,9 +192,19 @@ export async function getMyDoctorProfile(): Promise<DoctorProfile | null> {
         latitude?: number | null;
         longitude?: number | null;
         hours?: string | null;
+        timezone?: string | null;
+        slot_minutes?: number | null;
       };
       clinicName = row.name;
       clinicHours = row.hours?.trim() ?? "";
+      clinicTimezone = row.timezone?.trim() ?? "";
+      if (
+        typeof row.slot_minutes === "number" &&
+        Number.isFinite(row.slot_minutes) &&
+        row.slot_minutes >= 5
+      ) {
+        clinicSlotMinutes = Math.round(row.slot_minutes);
+      }
       clinicAddress = row.address?.trim() ?? "";
       const lat = Number(row.latitude);
       const lng = Number(row.longitude);
@@ -207,6 +229,8 @@ export async function getMyDoctorProfile(): Promise<DoctorProfile | null> {
     clinicLatitude,
     clinicLongitude,
     clinicHours,
+    clinicTimezone,
+    clinicSlotMinutes,
     displayName: d.display_name || "Doctor",
     specialty: d.specialty || "Dermatology",
   };
@@ -342,16 +366,23 @@ export async function cancelAppointment(id: string): Promise<void> {
 }
 
 /**
- * Patient picks a new preferred time for a request whose slot was taken (needs_reschedule →
- * requested). The server re-checks that the time is in the future and free.
+ * Patient picks a new preferred time for a bumped request (`needs_reschedule → requested`) or asks
+ * to reschedule an upcoming confirmed visit (`scheduled → requested`, clearing `scheduled_at`).
+ * The server re-checks that the time is in the future and free.
  */
-export async function rescheduleRequest(id: string, preferredTime: string): Promise<void> {
+export async function rescheduleRequest(
+  id: string,
+  preferredTime: string,
+  opts: { fromScheduled?: boolean } = {},
+): Promise<void> {
   const at = Date.parse(preferredTime);
   if (!Number.isFinite(at) || at <= Date.now()) throw new Error(PAST_TIME_MESSAGE);
   const user = await requireUser();
+  const patch: Record<string, unknown> = { preferred_time: preferredTime, status: "requested" };
+  if (opts.fromScheduled) patch.scheduled_at = null;
   const { data, error } = await supabase
     .from("appointments")
-    .update({ preferred_time: preferredTime, status: "requested" })
+    .update(patch)
     .eq("id", id)
     .eq("patient_id", user.id)
     .select("id");
@@ -393,9 +424,14 @@ export async function getTakenSlots(
     .filter((d) => !Number.isNaN(d.getTime()));
 }
 
-/** True when `at` overlaps any of `taken` (slots are SLOT_MINUTES long). */
-export function overlapsTakenSlot(at: Date, taken: Date[]): boolean {
-  return taken.some((t) => Math.abs(t.getTime() - at.getTime()) < SLOT_MS);
+/** True when `at` overlaps any of `taken` (slots are `slotMinutes` long). */
+export function overlapsTakenSlot(
+  at: Date,
+  taken: Date[],
+  slotMinutes: number = SLOT_MINUTES,
+): boolean {
+  const slotMs = slotMinutes * 60 * 1000;
+  return taken.some((t) => Math.abs(t.getTime() - at.getTime()) < slotMs);
 }
 
 /** Doctor's queue: every appointment at THEIR clinic (RLS: doctor select own clinic). */

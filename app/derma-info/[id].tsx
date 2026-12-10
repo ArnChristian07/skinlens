@@ -79,6 +79,8 @@ export default function DermatologistDetails() {
     website?: string;
     hours?: string;
     description?: string;
+    timezone?: string;
+    slotMinutes?: string;
     isCustom?: string;
     lat?: string;
     lng?: string;
@@ -125,12 +127,21 @@ export default function DermatologistDetails() {
   // uploaded to the clinic when the patient switches this on.
   const [shareReport, setShareReport] = useState(false);
 
+  const clinicTimezone =
+    (typeof params.timezone === "string" && params.timezone.trim()) || undefined;
+  const parsedSlotMins = Number(params.slotMinutes);
+  const slotMinutes =
+    Number.isFinite(parsedSlotMins) && parsedSlotMins >= 5 ? Math.round(parsedSlotMins) : undefined;
+
   const clinicHours = useMemo(() => parseClinicHours(details.openingHours), [details.openingHours]);
   const pendingHere = useMemo(
     () => (myRows && params.id ? findOwnConflict(myRows, params.id, null) : null),
     [myRows, params.id],
   );
-  const ownTimes = useMemo(() => (myRows ? ownBusyTimes(myRows) : []), [myRows]);
+  const ownTimes = useMemo(
+    () => (myRows ? ownBusyTimes(myRows, new Date(), undefined, slotMinutes) : []),
+    [myRows, slotMinutes],
+  );
 
   const showIssue = (msg: string): boolean => {
     if (msg === PENDING_HERE_MESSAGE) {
@@ -239,8 +250,10 @@ export default function DermatologistDetails() {
       setShowPastSlot(true);
       return;
     }
-    // Same rules the server applies (0018) — catch them here for a clear message.
-    const conflict = myRows ? findOwnConflict(myRows, params.id, preferredDate) : null;
+    // Same rules the server applies (0018/0021) — catch them here for a clear message.
+    const conflict = myRows
+      ? findOwnConflict(myRows, params.id, preferredDate, { slotMinutes })
+      : null;
     if (conflict) {
       showIssue(conflict.kind === "pending_here" ? PENDING_HERE_MESSAGE : OWN_OVERLAP_MESSAGE);
       return;
@@ -364,7 +377,7 @@ export default function DermatologistDetails() {
   const hasDistance = distanceKm > 0;
   const selectedDoctor = doctors.find((d) => d.user_id === doctorId) ?? null;
   const summaryWhen = preferredDate
-    ? `${formatSlotDay(preferredDate)} · ${formatSlotTime(preferredDate)}`
+    ? `${formatSlotDay(preferredDate, clinicTimezone)} · ${formatSlotTime(preferredDate, clinicTimezone)}`
     : "Flexible time";
   const summaryWho = selectedDoctor?.display_name ?? "First available doctor";
 
@@ -553,6 +566,8 @@ export default function DermatologistDetails() {
                   clinicId={params.id}
                   doctorId={doctorId}
                   hoursText={details.openingHours}
+                  slotMinutes={slotMinutes}
+                  timeZone={clinicTimezone}
                   value={preferredDate}
                   onChange={setPreferredDate}
                   ownTimes={ownTimes}

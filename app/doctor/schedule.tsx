@@ -22,14 +22,12 @@ import {
   type AppointmentRow,
 } from "@/lib/db/appointments";
 import {
-  formatMinutes,
-  hoursForDay,
+  formatDayRanges,
+  formatSlotTime,
   parseClinicHours,
   slotsForDay,
   startOfDay,
 } from "@/utils/booking-slots";
-
-const SLOT_MS = SLOT_MINUTES * 60 * 1000;
 
 type Entry =
   { kind: "visit"; at: Date; row: AppointmentRow } | { kind: "free"; at: Date; end: Date };
@@ -38,7 +36,12 @@ type Entry =
  * The day's timeline: every visit at its time, and the clinic's unbooked slots merged into "Open"
  * stretches (past ones on today are dropped — nothing left to book there).
  */
-function buildTimeline(visits: AppointmentRow[], slots: Date[], now: number): Entry[] {
+function buildTimeline(
+  visits: AppointmentRow[],
+  slots: Date[],
+  now: number,
+  slotMs: number,
+): Entry[] {
   const entries: Entry[] = [];
   const times = visits
     .map((row) => ({ row, at: parseIso(row.scheduled_at) }))
@@ -51,8 +54,8 @@ function buildTimeline(visits: AppointmentRow[], slots: Date[], now: number): En
     run = null;
   };
   for (const s of slots) {
-    const end = new Date(s.getTime() + SLOT_MS);
-    const busy = times.some((v) => Math.abs(v.at.getTime() - s.getTime()) < SLOT_MS);
+    const end = new Date(s.getTime() + slotMs);
+    const busy = times.some((v) => Math.abs(v.at.getTime() - s.getTime()) < slotMs);
     if (busy || end.getTime() <= now) {
       flush();
       continue;
@@ -123,8 +126,16 @@ export default function DoctorSchedule() {
     return d ? sameDay(d, selectedDay) : false;
   });
 
-  const dayHours = hoursForDay(selectedDay, hours);
-  const timeline = buildTimeline(dayVisits, slotsForDay(selectedDay, hours), now);
+  const dayHoursLabel = formatDayRanges(selectedDay, hours);
+  const slotMinutes = doctor?.clinicSlotMinutes ?? SLOT_MINUTES;
+  const slotMs = slotMinutes * 60 * 1000;
+  const clinicTimezone = doctor?.clinicTimezone || undefined;
+  const timeline = buildTimeline(
+    dayVisits,
+    slotsForDay(selectedDay, hours, { slotMinutes, timeZone: clinicTimezone }),
+    now,
+    slotMs,
+  );
 
   const dayTitle = selectedDay.toLocaleDateString("en-US", {
     weekday: "long",
@@ -180,9 +191,7 @@ export default function DoctorSchedule() {
               {dayTitle}
             </Text>
             <Text className="text-[13px] mt-0.5" style={{ color: theme.colors.muted }}>
-              {dayHours
-                ? `${formatMinutes(dayHours.openMin)} – ${formatMinutes(dayHours.closeMin)}`
-                : "Clinic closed"}
+              {dayHoursLabel ?? "Clinic closed"}
               {!loading && dayVisits.length > 0
                 ? ` · ${dayVisits.length} ${dayVisits.length === 1 ? "visit" : "visits"}`
                 : ""}
@@ -230,7 +239,7 @@ export default function DoctorSchedule() {
                   <ClinicalCard>
                     <EmptyState
                       copy={
-                        !dayHours
+                        !dayHoursLabel
                           ? "Your clinic is closed on this day."
                           : isTodaySelected
                             ? "Nothing left on today's schedule."
@@ -245,11 +254,12 @@ export default function DoctorSchedule() {
                     <FadeItem key={`${e.kind}-${e.at.getTime()}`} index={Math.min(4 + i, 10)}>
                       <TimelineRow
                         at={e.at}
+                        timeZone={clinicTimezone}
                         last={i === timeline.length - 1}
                         live={
                           e.kind === "visit" &&
                           now >= e.at.getTime() &&
-                          now < e.at.getTime() + SLOT_MS
+                          now < e.at.getTime() + slotMs
                         }
                       >
                         {e.kind === "visit" ? (
@@ -258,22 +268,22 @@ export default function DoctorSchedule() {
                               name={patientDisplayFor(e.row, patientNames)}
                               avatarUrl={patientAvatarFor(e.row, patientAvatars)}
                               concern={board.reasonFor(e.row)}
-                              detail={`${SLOT_MINUTES}-min visit`}
+                              detail={`${slotMinutes}-min visit`}
                               meta={
-                                now >= e.at.getTime() + SLOT_MS
+                                now >= e.at.getTime() + slotMs
                                   ? "Mark done"
                                   : now >= e.at.getTime()
                                     ? "Now"
                                     : undefined
                               }
-                              metaTone={now >= e.at.getTime() + SLOT_MS ? "warning" : "primary"}
+                              metaTone={now >= e.at.getTime() + slotMs ? "warning" : "primary"}
                               chevron
                               onPress={() => board.openPatient(e.row)}
                             />
                           </ClinicalCard>
                         ) : (
                           <Text className="text-[13px]" style={{ color: theme.colors.faint }}>
-                            Open until {fmtTime(e.end)}
+                            Open until {formatSlotTime(e.end, clinicTimezone)}
                           </Text>
                         )}
                       </TimelineRow>
@@ -332,11 +342,13 @@ export default function DoctorSchedule() {
 /** Thin rail + dot on the left; the time sits above the entry so cards keep their full width. */
 function TimelineRow({
   at,
+  timeZone,
   last,
   live,
   children,
 }: {
   at: Date;
+  timeZone?: string;
   last: boolean;
   live: boolean;
   children: React.ReactNode;
@@ -367,7 +379,7 @@ function TimelineRow({
             className="text-[13px] font-bold"
             style={{ color: live ? theme.colors.primary : theme.colors.ink }}
           >
-            {fmtTime(at)}
+            {timeZone ? formatSlotTime(at, timeZone) : fmtTime(at)}
           </Text>
           {live ? (
             <Text className="text-[13px] font-semibold" style={{ color: theme.colors.primary }}>

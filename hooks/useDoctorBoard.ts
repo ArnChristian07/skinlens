@@ -4,6 +4,7 @@ import { useRouter } from "expo-router";
 
 import { useDoctorQueue } from "@/hooks/useDoctorQueue";
 import {
+  SLOT_MINUTES,
   patientAvatarFor,
   patientDisplayFor,
   type AppointmentRow,
@@ -145,6 +146,8 @@ export function useDoctorBoard() {
         a.doctor_id && a.doctor_id !== doctor?.userId ? (colleagues[a.doctor_id] ?? null) : null,
       doctorId: doctor?.userId ?? null,
       clinicHours: doctor?.clinicHours ?? null,
+      clinicTimezone: doctor?.clinicTimezone || null,
+      slotMinutes: doctor?.clinicSlotMinutes ?? SLOT_MINUTES,
       clinicRows: rows,
       onAction: handleAction,
     }),

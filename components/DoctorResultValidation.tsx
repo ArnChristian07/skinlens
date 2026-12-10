@@ -42,8 +42,8 @@ function toneFor(
 const FINDING_LABELS: Record<string, string> = {
   acne: "Acne",
   eczema: "Eczema",
-  dry: "Dry skin (xerosis)",
-  oily: "Oily skin (seborrhea)",
+  dry: "Dry skin",
+  oily: "Oily skin",
   normal: "No condition detected",
 };
 
@@ -224,8 +224,7 @@ export function DoctorResultValidation({
                 >
                   <ImageOff size={16} color={theme.colors.muted} />
                   <Text className="text-xs flex-1 leading-5" style={{ color: theme.colors.muted }}>
-                    No photo available — the patient scanned offline or the upload hasn&apos;t
-                    finished. Assess in person before agreeing.
+                    No photo available — assess in person before agreeing.
                   </Text>
                 </View>
               )}
@@ -242,11 +241,9 @@ export function DoctorResultValidation({
                   {findingFor(result.detection_label)}
                 </Text>
                 <Text className="text-xs mt-0.5 leading-5" style={{ color: theme.colors.body }}>
-                  {conf != null
-                    ? `Model confidence ${(conf * 100).toFixed(0)}%`
-                    : "Confidence not recorded"}
-                  {lowConf ? " (low — treat as a guess)" : ""}
-                  {result.created_at ? ` · scanned ${fmtWhen(result.created_at)}` : ""}
+                  {conf != null ? `${(conf * 100).toFixed(0)}% confidence` : "Confidence not recorded"}
+                  {lowConf ? " (low)" : ""}
+                  {result.created_at ? ` · ${fmtWhen(result.created_at)}` : ""}
                   {captured ? ` · ${captured}` : ""}
                 </Text>
               </View>
@@ -281,18 +278,13 @@ export function DoctorResultValidation({
                 />
               </View>
               <Text className="text-[12px] leading-4" style={{ color: theme.colors.muted }}>
-                SkinLens score is the app&apos;s wellness score shown to patients (60% photo model,
-                40% questionnaire; higher = healthier). It is not a clinical grade such as IGA or
-                GAGS.
+                Patient wellness score, not a clinical grade (IGA/GAGS).
               </Text>
 
               {result.validation_status !== "pending" && result.validated_at ? (
                 <Text className="text-xs leading-5" style={{ color: theme.colors.muted }}>
-                  {result.validation_status === "confirmed"
-                    ? "A doctor agreed"
-                    : "A doctor marked it as needing an exam"}{" "}
-                  on {fmtWhen(result.validated_at)}.
-                  {result.doctor_notes ? ` Note: ${result.doctor_notes}` : " No note."}
+                  Reviewed {fmtWhen(result.validated_at)}
+                  {result.doctor_notes ? ` · Note: ${result.doctor_notes}` : ""}
                 </Text>
               ) : null}
 
@@ -300,7 +292,7 @@ export function DoctorResultValidation({
                 value={notes}
                 onChangeText={setNotes}
                 multiline
-                placeholder="Note for the patient — they will see this (optional)"
+                placeholder="Note for the patient (optional, visible to them)"
                 placeholderTextColor={theme.colors.muted}
                 className="rounded-xl px-3 py-2.5 text-xs"
                 style={{
@@ -312,12 +304,6 @@ export function DoctorResultValidation({
                   textAlignVertical: "top",
                 }}
               />
-
-              <Text className="text-[12px] leading-4" style={{ color: theme.colors.muted }}>
-                Agree = the detected condition matches what you see. Disagree = it doesn&apos;t, or
-                you need to examine the patient first. The patient sees your choice and note on
-                their scan. This is not a diagnosis, and the AI numbers are never changed.
-              </Text>
 
               <View className="flex-row gap-2">
                 <Pressable
@@ -348,7 +334,7 @@ export function DoctorResultValidation({
                   }}
                 >
                   <Text className="text-[13px] font-bold" style={{ color: theme.colors.danger }}>
-                    Disagree / needs exam
+                    Needs exam
                   </Text>
                 </Pressable>
               </View>

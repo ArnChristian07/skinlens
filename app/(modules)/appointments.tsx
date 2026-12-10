@@ -259,6 +259,8 @@ export default function AppointmentsScreen() {
   const [rescheduleRow, setRescheduleRow] = useState<AppointmentRow | null>(null);
   // iOS has no ToastAndroid — short confirmations show as an info notice.
   const [info, setInfo] = useState<string | null>(null);
+  // Sampled in state/load so render stays pure (react-hooks/purity).
+  const [now, setNow] = useState(() => Date.now());
 
   const notify = useCallback((msg: string, long = false) => {
     if (Platform.OS === "android") {
@@ -270,6 +272,7 @@ export default function AppointmentsScreen() {
 
   const load = useCallback(async () => {
     setError(null);
+    setNow(Date.now());
     try {
       const [appts, verified] = await Promise.all([getMyAppointments(), getVerifiedClinics()]);
       setRows(appts);
@@ -353,6 +356,8 @@ export default function AppointmentsScreen() {
         website: c.website,
         hours: c.hours,
         description: c.description,
+        timezone: c.timezone ?? "",
+        slotMinutes: c.slotMinutes != null ? String(c.slotMinutes) : "",
         isCustom: "1",
       },
     });
@@ -553,6 +558,14 @@ export default function AppointmentsScreen() {
                                 onPress={() => openDirections(clinic)}
                               />
                             ) : null}
+                            {confirmed && when && when.getTime() > now ? (
+                              <InlineAction
+                                icon={CalendarClock}
+                                label="Reschedule"
+                                disabled={acting}
+                                onPress={() => setRescheduleRow(a)}
+                              />
+                            ) : null}
                             {bumped ? (
                               <InlineAction
                                 icon={CalendarClock}
@@ -715,12 +728,19 @@ export default function AppointmentsScreen() {
           row={rescheduleRow}
           clinicName={rescheduleRow ? clinicName(rescheduleRow) : ""}
           clinicHours={rescheduleRow ? clinics[rescheduleRow.clinic_id]?.hours : null}
+          clinicTimezone={rescheduleRow ? clinics[rescheduleRow.clinic_id]?.timezone : null}
+          slotMinutes={rescheduleRow ? clinics[rescheduleRow.clinic_id]?.slotMinutes : undefined}
           ownRows={rows}
           onDismiss={() => setRescheduleRow(null)}
           onDone={async () => {
+            const wasConfirmed = rescheduleRow?.status === "scheduled";
             setRescheduleRow(null);
             await load();
-            notify("New time sent — the clinic will confirm it.");
+            notify(
+              wasConfirmed
+                ? "Reschedule requested — the clinic will confirm your new time."
+                : "New time sent — the clinic will confirm it.",
+            );
           }}
         />
         <ReportViewerModal reportPath={reportPath} onClose={() => setReportPath(null)} />

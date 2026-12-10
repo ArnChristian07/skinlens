@@ -121,6 +121,8 @@ export function DoctorAppointmentCard({
   assignedToOther = null,
   doctorId = null,
   clinicHours = null,
+  clinicTimezone = null,
+  slotMinutes,
   clinicRows = [],
   onAction,
   compact = false,
@@ -140,6 +142,10 @@ export function DoctorAppointmentCard({
   doctorId?: string | null;
   /** Clinic opening-hours text for the slot grid. */
   clinicHours?: string | null;
+  /** Clinic IANA timezone for the slot grid. */
+  clinicTimezone?: string | null;
+  /** Clinic slot duration in minutes. */
+  slotMinutes?: number;
   /** Every appointment at the clinic — booked times are greyed out from these. */
   clinicRows?: AppointmentRow[];
   /** Must reject on failure (with the server's message) so the scheduler stays open. */
@@ -351,6 +357,8 @@ export function DoctorAppointmentCard({
           appointment={a}
           patientName={patientName}
           clinicHours={clinicHours}
+          clinicTimezone={clinicTimezone}
+          slotMinutes={slotMinutes}
           doctorId={doctorId}
           clinicRows={clinicRows}
           onDismiss={() => setSheetOpen(false)}

@@ -191,14 +191,9 @@ export function DoctorProfileValidation({
 
               {v ? (
                 <Text className="text-xs leading-5" style={{ color: theme.colors.muted }}>
-                  {v.status === "confirmed"
-                    ? "Marked as looking right"
-                    : "Marked as needing correction"}
+                  {v.status === "confirmed" ? "Reviewed" : "Flagged"}
                   {v.validator_name ? ` by ${v.validator_name}` : ""}
-                  {v.validated_at ? ` on ${fmtWhen(v.validated_at)}` : ""}.
-                  {!v.is_current
-                    ? " The patient has changed their profile since — please review again."
-                    : ""}
+                  {v.validated_at ? ` · ${fmtWhen(v.validated_at)}` : ""}
                 </Text>
               ) : null}
 
@@ -276,7 +271,7 @@ export function DoctorProfileValidation({
                 onChangeText={setNotes}
                 multiline
                 maxLength={1000}
-                placeholder="Notes for the patient, e.g. corrected skin type (optional)"
+                placeholder="Note for the patient (optional)"
                 placeholderTextColor={theme.colors.muted}
                 className="rounded-xl px-3 py-2.5 text-xs"
                 style={{

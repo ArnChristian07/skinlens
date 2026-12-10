@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
 
 import { supabase } from "@/utils/supabase";
+import { isMissingColumnError } from "./pg-errors";
 
 // Verified hospitals — the source of truth is the Supabase `clinics` table (managed in the
 // Supabase Dashboard).
@@ -18,6 +19,8 @@ export type VerifiedClinic = {
   website: string;
   hours: string;
   description: string;
+  timezone?: string;
+  slotMinutes?: number;
 };
 
 const CACHE_KEY = "skinlens_verified_clinics_v1";
@@ -35,6 +38,8 @@ type ClinicRow = {
   website?: string | null;
   hours?: string | null;
   description?: string | null;
+  timezone?: string | null;
+  slot_minutes?: number | null;
 };
 
 function toVerifiedClinic(row: ClinicRow): VerifiedClinic | null {
@@ -42,6 +47,13 @@ function toVerifiedClinic(row: ClinicRow): VerifiedClinic | null {
     return null;
   }
   const name = row.name?.trim() || "Verified Clinic";
+  const timezone = row.timezone?.trim() || undefined;
+  const slotMinutes =
+    typeof row.slot_minutes === "number" &&
+    Number.isFinite(row.slot_minutes) &&
+    row.slot_minutes >= 5
+      ? Math.round(row.slot_minutes)
+      : undefined;
   return {
     id: row.id,
     name,
@@ -56,22 +68,38 @@ function toVerifiedClinic(row: ClinicRow): VerifiedClinic | null {
     website: row.website ?? "",
     hours: row.hours ?? "",
     description: row.description ?? "",
+    ...(timezone ? { timezone } : {}),
+    ...(slotMinutes !== undefined ? { slotMinutes } : {}),
   };
 }
 
+const BASE_CLINIC_COLUMNS =
+  "id, name, specialty, address, latitude, longitude, rating, available_today, phone, website, hours, description";
+
 export async function getVerifiedClinics(): Promise<VerifiedClinic[]> {
   try {
-    const { data, error } = await supabase
+    const primary = await supabase
       .from("clinics")
-      .select(
-        "id, name, specialty, address, latitude, longitude, rating, available_today, phone, website, hours, description",
-      )
+      .select(`${BASE_CLINIC_COLUMNS}, timezone, slot_minutes`)
       .eq("is_active", true)
       .order("name");
 
+    let rows = primary.data as ClinicRow[] | null;
+    let error = primary.error;
+
+    if (error && isMissingColumnError(error)) {
+      const fallback = await supabase
+        .from("clinics")
+        .select(BASE_CLINIC_COLUMNS)
+        .eq("is_active", true)
+        .order("name");
+      rows = fallback.data as ClinicRow[] | null;
+      error = fallback.error;
+    }
+
     if (error) throw error;
 
-    const mapped = ((data ?? []) as ClinicRow[])
+    const mapped = (rows ?? [])
       .map(toVerifiedClinic)
       .filter((c): c is VerifiedClinic => c !== null);
 

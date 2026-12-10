@@ -24,8 +24,8 @@ function toDate(iso: string | null): Date | null {
   return Number.isFinite(t) ? new Date(t) : null;
 }
 
-export function fmtSlot(d: Date): string {
-  return `${formatSlotDay(d)} · ${formatSlotTime(d)}`;
+export function fmtSlot(d: Date, timeZone?: string | null): string {
+  return `${formatSlotDay(d, timeZone)} · ${formatSlotTime(d, timeZone)}`;
 }
 
 /**
@@ -76,6 +76,8 @@ export function DoctorScheduleSheet({
   appointment: a,
   patientName,
   clinicHours,
+  clinicTimezone = null,
+  slotMinutes,
   doctorId,
   clinicRows,
   onDismiss,
@@ -85,6 +87,8 @@ export function DoctorScheduleSheet({
   appointment: AppointmentRow;
   patientName: string;
   clinicHours?: string | null;
+  clinicTimezone?: string | null;
+  slotMinutes?: number;
   doctorId: string | null;
   /** Every appointment at the clinic — used to grey out booked times. */
   clinicRows: AppointmentRow[];
@@ -104,7 +108,9 @@ export function DoctorScheduleSheet({
   const requested = toDate(a.preferred_time);
   const current = isMove ? toDate(a.scheduled_at) : null;
   const requestedUsable =
-    requested !== null && requested.getTime() > openedAt && !overlapsTakenSlot(requested, booked);
+    requested !== null &&
+    requested.getTime() > openedAt &&
+    !overlapsTakenSlot(requested, booked, slotMinutes);
 
   // New requests open on the patient's ask; a reschedule starts empty.
   const [picked, setPicked] = useState<Date | null>(() =>
@@ -121,9 +127,9 @@ export function DoctorScheduleSheet({
   const canUseRequested = !isMove && requestedUsable && !pickedIsRequested;
   // One line of context under the title: what's booked now, or what the patient asked for.
   const contextLine = current
-    ? `Currently ${fmtSlot(current)}`
+    ? `Currently ${fmtSlot(current, clinicTimezone)}`
     : requested
-      ? `Asked for ${fmtSlot(requested)}${
+      ? `Asked for ${fmtSlot(requested, clinicTimezone)}${
           requested.getTime() <= openedAt
             ? " (passed)"
             : !requestedUsable
@@ -227,6 +233,8 @@ export function DoctorScheduleSheet({
               clinicId={a.clinic_id}
               doctorId={doctorId}
               hoursText={clinicHours}
+              slotMinutes={slotMinutes}
+              timeZone={clinicTimezone}
               windowDays={DOCTOR_WINDOW_DAYS}
               bookedTimes={booked}
               heldTimes={held}
@@ -252,13 +260,17 @@ export function DoctorScheduleSheet({
               <Text className="text-[13px]" style={{ color: theme.colors.danger }}>
                 {error}
               </Text>
-            ) : picked && overlapsTakenSlot(picked, held) ? (
+            ) : picked && overlapsTakenSlot(picked, held, slotMinutes) ? (
               <Text className="text-[13px]" style={{ color: theme.colors.warningText }}>
                 {"Another patient asked for this time — they'll be asked to pick a new one."}
               </Text>
             ) : null}
             <PrimaryButton
-              label={picked ? `${isMove ? "Move to" : "Book"} ${fmtSlot(picked)}` : "Pick a time"}
+              label={
+                picked
+                  ? `${isMove ? "Move to" : "Book"} ${fmtSlot(picked, clinicTimezone)}`
+                  : "Pick a time"
+              }
               onPress={() => void confirm()}
               disabled={!picked}
               loading={saving}
