@@ -69,9 +69,6 @@ async function getNextTempId(): Promise<number> {
   return nextTempId;
 }
 
-const RESULT_COLUMNS =
-  "id, user_id, severity, description, healthscore, image_url, source_type, recommendations, created_at, confidence, detection_label, survey_answers";
-
 const UPSERT_RESULT_SQL = `INSERT INTO results (id, user_id, severity, description, healthscore, image_url, source_type, recommendations, created_at, synced_at, confidence, detection_label, survey_answers)
  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
  ON CONFLICT(id) DO UPDATE SET

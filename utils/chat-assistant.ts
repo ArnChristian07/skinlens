@@ -2,12 +2,12 @@ import type { ChatClinic, ChatTurn, ChatUserContext } from "@/types/chat";
 import type { PhProduct } from "@/types/knowledge";
 
 import { getLlamaContext, runExclusive } from "./llama";
+import { isOnlineNow } from "./network";
 import { formatKnowledgeForPrompt } from "./knowledge";
 import { formatEvidenceReply, ingredientsForEvidenceQuestion } from "./chat-evidence";
 import { evidenceFor } from "@/data/derm-validation";
 import { stripThinkTags } from "./llm-helpers";
 import {
-  isSkincareProductQuery,
   searchPhilippinesSkincare,
   formatSearchResultsForPrompt,
 } from "./web-search";
@@ -23,31 +23,14 @@ import {
   resolveSuggestedIngredients,
 } from "./ph-products";
 
-const BASE_SYSTEM_PROMPT = `You are SkinLens AI, a friendly skincare assistant.
-Your goal is to provide short, helpful, and encouraging advice.
-
-### CONSTRAINTS:
-- LENGTH: 2-4 sentences maximum.
-- SAFETY: Do not diagnose conditions or recommend prescription meds.
-- ESCALATION: Advise a dermatologist for serious/persistent concerns.
-- FORMAT: Plain text only. No Markdown, no bolding, no lists, no code fences.
-- TONE: Warm and encouraging, not clinical.
-- HISTORY: The conversation history is provided. If the user sends a short follow-up (e.g. "what about the evening?"), use the history to answer.
-- PERSONAL QUESTIONS: When the user asks about themselves (name, age, skin type, health score, etc.), use the facts in the USER PROFILE section below. State the value plainly.
-- PERSONALIZATION: Weave in the user's profile (skin type, concerns) where relevant to make advice more personal.
-- PROGRESS: When advising, consider the user's progress (score trend, routine consistency). Praise improvement; if the score is declining, gently suggest checking the routine or seeing a dermatologist.
-- AVOID: Never suggest an ingredient listed under "Ingredients to avoid". If SAFETY NOTES are given, follow them.
-- EVIDENCE: Each ingredient in the KNOWLEDGE section has an evidence tag. Prefer "Dermatology guideline" and "FDA-recognized" ingredients. Describe "Clinical studies" ones as promising, and "Limited evidence" ones as not well proven. Never invent studies, statistics or sources — the app shows the real sources.
-- PRESCRIPTION: Adapalene (Differin) is prescription-only in the Philippines — if it comes up, say a dermatologist can prescribe it; never present it as something to buy over the counter. Never recommend tretinoin, isotretinoin, antibiotics or steroid creams.
-- PHILIPPINES: The user is in the Philippines. When recommending products, prefer the PHILIPPINE PRODUCT EXAMPLES if given.
-- MISSING DATA: If a fact is missing from the USER PROFILE, say you don't have it yet and suggest completing their profile or taking a scan. Do not invent values.
-
-### EXAMPLE RESPONSES:
-User: "What is hyaluronic acid?"
-AI: "Hyaluronic acid is a great ingredient that helps your skin hold onto moisture, making it look plump and hydrated. It's generally safe for all skin types and works well in the morning and evening!"
-
-User: "My skin is peeling."
-AI: "I'm sorry to hear your skin is feeling that way. It could be due to dryness or a reaction to a product. If it continues or feels painful, it's best to check in with a dermatologist to be safe."`;
+const BASE_SYSTEM_PROMPT = `You are Nerma, SkinLens's friendly AI skincare assistant in the Philippines (not a doctor or dermatologist).
+Rules:
+- Answer only what the user asked in 2-3 short, warm, plain-text sentences (no Markdown, lists, or bolding).
+- Never diagnose or recommend prescription meds (tretinoin, isotretinoin, antibiotics, steroids). Adapalene is prescription-only in PH—say a dermatologist can prescribe it.
+- Suggest a dermatologist for serious or worsening issues, or declining scores.
+- Personalize from USER PROFILE and history; if a profile fact is missing, say so without guessing.
+- Never suggest "Ingredients to avoid", and obey any SAFETY NOTES.
+- Match ingredient claims to their evidence tag; never invent studies or prices. Prefer PH product examples when provided.`;
 
 export const CHAT_ERROR_REPLY = "Sorry, I ran into a problem answering that. Please try again.";
 
@@ -85,11 +68,11 @@ function buildContextBlock(ctx?: ChatUserContext): string {
     lines.push(`Latest skin health score: ${Math.round(ctx.healthscore)} out of 100`);
   if (ctx.detection_label) lines.push(`Last scan finding: ${ctx.detection_label}`);
   if (ctx.severity) lines.push(`Last scan severity: ${ctx.severity}`);
-  if (ctx.last_diagnosis) lines.push(`Last scan details: ${ctx.last_diagnosis}`);
+  if (ctx.last_diagnosis) lines.push(`Last scan details: ${ctx.last_diagnosis.slice(0, 180)}`);
   if (ctx.sleep_quality) lines.push(`Sleep quality: ${ctx.sleep_quality}`);
   if (ctx.water_intake) lines.push(`Water intake: ${ctx.water_intake}`);
   if (ctx.stress_level) lines.push(`Stress level: ${ctx.stress_level}`);
-  if (ctx.routine_summary) lines.push(`Current routine: ${ctx.routine_summary}`);
+  if (ctx.routine_summary) lines.push(`Current routine: ${ctx.routine_summary.slice(0, 240)}`);
   if (ctx.recommendations_summary)
     lines.push(`Recommended products: ${ctx.recommendations_summary}`);
   if (ctx.sensitivity_triggers)
@@ -161,6 +144,52 @@ export function describeProgress(ctx: ChatUserContext): string {
     );
   }
   return parts.join(" ");
+}
+
+/** Deterministic answers for pure greetings, thanks, and assistant identity questions. */
+export function answerIdentityOrGreeting(question: string, ctx?: ChatUserContext): string | null {
+  const q = question
+    .trim()
+    .toLowerCase()
+    .replace(/[!?.]+$/g, "")
+    .trim();
+  if (!q) return null;
+
+  if (
+    /^(hi|hello|hey|yo|hiya|howdy|kumusta|kamusta|good\s+(morning|afternoon|evening|day))(\s+(there|nerma|ai|assistant))?$/i.test(
+      q,
+    )
+  ) {
+    return ctx?.first_name
+      ? `Hi ${ctx.first_name}! I'm Nerma, your SkinLens AI skincare assistant. How can I help with your skin or routine today?`
+      : "Hi! I'm Nerma, your SkinLens AI skincare assistant. How can I help with your skin or routine today?";
+  }
+
+  if (/^(thanks|thank\s+you|ty|salamat|ok(?:ay)?\s+thanks?)(\s+nerma)?$/i.test(q)) {
+    return "You're welcome! Let me know anytime if you have more questions about your skin or routine.";
+  }
+
+  if (/\bare\s+you\s+(a\s+)?(doctor|dermatologist|derma|physician|medical\s+professional)\b/i.test(q)) {
+    return "I'm Nerma, the AI skincare assistant in SkinLens — not a doctor or dermatologist. I can share skincare tips, explain ingredients, and help you track your skin or find a real dermatologist nearby.";
+  }
+
+  if (
+    /^(who\s+are\s+you|what\s+are\s+you|what(?:'s| is)\s+your\s+name|tell\s+me\s+about\s+yourself|introduce\s+yourself|who\s+is\s+nerma|are\s+you\s+(?:nerma|an?\s+ai|a\s+bot|human|real))$/i.test(
+      q,
+    ) ||
+    (q.length <= 50 && /\b(who\s+are\s+you|what(?:'s| is)\s+your\s+name)\b/i.test(q))
+  ) {
+    return "I'm Nerma, your SkinLens AI skincare assistant. I can help with skincare advice, ingredient questions, your scan progress, and finding dermatologists in the Philippines — though I'm an AI, not a doctor.";
+  }
+
+  if (
+    q.length <= 45 &&
+    /^(what\s+can\s+you\s+do|how\s+can\s+you\s+help(\s+me)?|what\s+do\s+you\s+do)$/i.test(q)
+  ) {
+    return "I'm Nerma, your SkinLens AI assistant. Ask me about your scan results, skin progress, skincare ingredients, product options in the Philippines, or dermatologists near you.";
+  }
+
+  return null;
 }
 
 /** Deterministic answers for "about me" questions. */
@@ -363,14 +392,16 @@ export function answerProfileQuestion(question: string, ctx?: ChatUserContext): 
   return null;
 }
 
-/** Keep the most recent turns that fit a character budget. */
-const MAX_HISTORY_CHARS = 2400;
+/** Keep the most recent turns that fit a character budget and turn cap. */
+const MAX_HISTORY_CHARS = 1200;
+const MAX_HISTORY_TURNS = 6;
 
 function trimHistoryForPrompt(history: ChatTurn[]): ChatTurn[] {
   const clean = history.filter((t) => t.content !== CHAT_ERROR_REPLY);
   const turns: ChatTurn[] = [];
   let used = 0;
   for (let i = clean.length - 1; i >= 0; i--) {
+    if (turns.length >= MAX_HISTORY_TURNS) break;
     const turn = clean[i];
     const cost = turn.content.length + 16;
     if (turns.length >= 2 && used + cost > MAX_HISTORY_CHARS) break;
@@ -378,6 +409,67 @@ function trimHistoryForPrompt(history: ChatTurn[]): ChatTurn[] {
     used += cost;
   }
   return turns.reverse();
+}
+
+const SPECIAL_TOKENS_RE =
+  /<\|(?:im_end|im_start|endoftext|eot_id|end_of_text)\|>/g;
+
+/**
+ * Clean raw LLM output: strip think blocks, special tokens, Markdown formatting,
+ * drop trailing incomplete fragments when complete sentences exist, and cap to `maxSentences`.
+ */
+export function formatChatReply(raw: string, maxSentences = 4): string {
+  const stripped = stripThinkTags(raw).replace(SPECIAL_TOKENS_RE, "");
+
+  const plain = stripped
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/```/g, "")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*(?:[-*•]+|\d+[.)])[ \t]+/gm, "")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/(^|\s)\*([^*\n]+)\*/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!plain) return "";
+
+  // Match sentence boundaries without splitting on decimals (2.5%, pH 5.5), domains (watsons.com.ph), or abbreviations (Dr., e.g., i.e.).
+  const endRe = /(?<!\b(?:Dr|Mr|Mrs|Ms|e\.g|i\.e))\.(?!\d|[a-zA-Z])|[!?]/g;
+  const sentences: string[] = [];
+  let start = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = endRe.exec(plain)) !== null) {
+    // Advance past consecutive punctuation (e.g. "..." or "!?")
+    let endIdx = match.index + match[0].length;
+    while (endIdx < plain.length && /[.!?]/.test(plain[endIdx])) {
+      endIdx++;
+    }
+    endRe.lastIndex = endIdx;
+    const sentence = plain.slice(start, endIdx).trim();
+    if (sentence) sentences.push(sentence);
+    start = endIdx;
+  }
+
+  if (sentences.length > 0) {
+    return sentences.slice(0, maxSentences).join(" ").trim();
+  }
+
+  return plain;
+}
+
+/** Lightweight cleaner for partial streamed tokens before sentence capping. */
+function cleanStreamingText(raw: string): string {
+  return stripThinkTags(raw)
+    .replace(SPECIAL_TOKENS_RE, "")
+    .replace(/```[\s\S]*?```/g, " ")
+    .replace(/```/g, "")
+    .replace(/^[ \t]*#{1,6}[ \t]+/gm, "")
+    .replace(/^[ \t]*(?:[-*•]+|\d+[.)])[ \t]+/gm, "")
+    .replace(/\*\*|__|`/g, "")
+    .replace(/(^|\s)\*([^*\n]+)\*/g, "$1$2")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 export type ChatReply = {
@@ -391,10 +483,16 @@ export type ChatReply = {
   evidence?: string[];
 };
 
-/** Check if we should do a web search for this query */
-function shouldWebSearch(message: string, userContext?: ChatUserContext): boolean {
-  // If user clearly wants to buy/shop online, always trigger web search
-  // regardless of profile question fast-path.
+/**
+ * Only hit DuckDuckGo when the user is shopping online or asking for specific PH
+ * products that aren't already in our curated catalog. General skincare questions
+ * ("What is niacinamide?") skip web search so they never stall on network I/O.
+ */
+function shouldWebSearch(
+  message: string,
+  userContext?: ChatUserContext,
+  hasCuratedPhProducts = false,
+): boolean {
   const lower = message.toLowerCase();
   const wantsOnlineShopping =
     /\b(online|shop|store|buy|lazada|shopee|watsons|website|where to|find|based on your suggestion|based on your recommendation|based on what you said|give me products|show me products)\b/i.test(
@@ -402,18 +500,18 @@ function shouldWebSearch(message: string, userContext?: ChatUserContext): boolea
     );
   if (wantsOnlineShopping) return true;
 
-  // Already handled by profile questions
   if (userContext && answerProfileQuestion(message, userContext)) {
     return false;
   }
-  // Check for product/skincare queries that need live PH data
-  return isSkincareProductQuery(message);
+
+  return isPhProductIntent(message) && !hasCuratedPhProducts;
 }
 
 export async function generateChatReply(
   history: ChatTurn[],
   userContext?: ChatUserContext,
   onModelDownloadProgress?: (fraction: number) => void,
+  onToken?: (partialText: string) => void,
 ): Promise<ChatReply> {
   // Fast path: answer "about me" questions deterministically without
   // loading the model — guarantees correct recall on the tiny on-device LLM.
@@ -423,6 +521,11 @@ export async function generateChatReply(
   // self-harm get a fixed, reviewed reply. Never left to the small LLM.
   const redFlag = lastUserMessage ? detectRedFlag(lastUserMessage.content) : null;
   if (redFlag) return { text: redFlag.reply };
+
+  if (lastUserMessage) {
+    const identityOrGreeting = answerIdentityOrGreeting(lastUserMessage.content, userContext);
+    if (identityOrGreeting) return { text: identityOrGreeting };
+  }
 
   // Nearby dermatologist: location + places lookup, no LLM needed.
   if (lastUserMessage && isNearbyClinicIntent(lastUserMessage.content)) {
@@ -464,11 +567,8 @@ export async function generateChatReply(
     }
   }
 
-  // Check if we need web search for Philippines product info
-  const userQuery = lastUserMessage?.content ?? "";
-  const doWebSearch = shouldWebSearch(userQuery, userContext);
-
   // Curated Philippine product examples for the suggested ingredients.
+  const userQuery = lastUserMessage?.content ?? "";
   const wantsPhProducts = isPhProductIntent(userQuery);
   let phProducts: PhProduct[] = wantsPhProducts
     ? findPhProducts({
@@ -478,24 +578,30 @@ export async function generateChatReply(
       })
     : [];
 
+  const doWebSearch = shouldWebSearch(userQuery, userContext, phProducts.length > 0);
+  const needsWebSearch = doWebSearch && (await isOnlineNow());
+
   let searchResultsText = "";
   let productCards: ProductCard[] = [];
 
-  if (doWebSearch) {
-    try {
-      const searchResult = await searchPhilippinesSkincare(userQuery, userContext, history);
-      // Curated examples are more reliable than scraped titles; keep the
-      // web text short when we already have them (2048-token context).
-      searchResultsText = formatSearchResultsForPrompt(
-        phProducts.length > 0 ? searchResult.textResults.slice(0, 2) : searchResult.textResults,
-      );
-      productCards = phProducts.length > 0 ? [] : searchResult.productCards;
-    } catch (error) {
-      console.warn("Web search failed, continuing without it:", error);
-    }
+  const contextPromise = getLlamaContext(onModelDownloadProgress);
+  const searchPromise = needsWebSearch
+    ? searchPhilippinesSkincare(userQuery, userContext, history).catch((error) => {
+        console.warn("Web search failed, continuing without it:", error);
+        return null;
+      })
+    : Promise.resolve(null);
+
+  const [context, searchResult] = await Promise.all([contextPromise, searchPromise]);
+  if (searchResult) {
+    // Curated examples are more reliable than scraped titles; keep the
+    // web text short when we already have them (2048-token context).
+    searchResultsText = formatSearchResultsForPrompt(
+      phProducts.length > 0 ? searchResult.textResults.slice(0, 2) : searchResult.textResults,
+    );
+    productCards = phProducts.length > 0 ? [] : searchResult.productCards;
   }
 
-  const context = await getLlamaContext(onModelDownloadProgress);
   // The condition drives retrieval: latest scan finding, else the stated concern. (Passing the
   // skin type here sent "sensitive"/"combination" — not conditions — to the generic fallback.)
   const knowledgeBlock = formatKnowledgeForPrompt(
@@ -504,47 +610,82 @@ export async function generateChatReply(
     userQuery,
   );
 
-  // Build system prompt with optional web search results
-  const systemPromptParts = [BASE_SYSTEM_PROMPT, buildContextBlock(userContext)];
+  // Keep the system prompt 100% static across turns so llama.cpp reuses the KV prefix cache.
+  const systemPrompt = `${BASE_SYSTEM_PROMPT}${buildContextBlock(userContext)}`;
 
+  // Attach volatile per-turn retrieval only to the last user message.
+  const turnNotes: string[] = [];
   if (knowledgeBlock) {
-    systemPromptParts.push(
-      `\n\nKNOWLEDGE (evidence-rated; use when relevant to the user's question):\n${knowledgeBlock}`,
-    );
+    turnNotes.push(`KNOWLEDGE:\n${knowledgeBlock}`);
   }
-
   if (phProducts.length > 0) {
-    systemPromptParts.push(`\n\n${formatPhProductsForPrompt(phProducts)}`);
-    systemPromptParts.push(
-      "\n\nName one or two of these products in your reply and say why they fit the user. Do not invent prices.",
+    turnNotes.push(
+      `${formatPhProductsForPrompt(phProducts)}\nName 1-2 of these products and why they fit. Do not invent prices.`,
     );
   }
-
   if (searchResultsText) {
-    systemPromptParts.push(`\n\n${searchResultsText}`);
-    systemPromptParts.push(
-      "\n\nUse the web search results above to recommend specific products available in the Philippines. Mention retailer names (Lazada, Shopee, Watsons, BeautyMNL, etc.) when helpful. Keep responses to 2-4 sentences.",
+    turnNotes.push(
+      `${searchResultsText}\nUse these PH search results (Lazada, Shopee, Watsons, etc.) if helpful. Keep to 2-3 sentences.`,
     );
   }
-
-  const systemPrompt = systemPromptParts.join("");
 
   const trimmedHistory = trimHistoryForPrompt(history);
-  const { text } = await runExclusive(() =>
-    context.completion({
-      messages: [
-        { role: "system", content: systemPrompt },
-        ...trimmedHistory.map((turn) => ({ role: turn.role, content: turn.content })),
-      ],
-      n_predict: 512,
-      temperature: 0.4,
-      top_p: 0.9,
-      stop: ["\n\n", "<|eot_id|>", "<|end_of_text|>"],
-      chat_template_kwargs: { enable_thinking: false },
-    }),
+  const messages = trimmedHistory.map((turn, idx) => {
+    const isLastUser = turn.role === "user" && idx === trimmedHistory.length - 1;
+    if (isLastUser && turnNotes.length > 0) {
+      return {
+        role: turn.role,
+        content: `[Context for this turn]\n${turnNotes.join("\n\n")}\n\n[User question]\n${turn.content}`,
+      };
+    }
+    return { role: turn.role, content: turn.content };
+  });
+
+  let accumulated = "";
+  let lastEmitted = "";
+  const completionResult = await runExclusive(() =>
+    context.completion(
+      {
+        messages: [{ role: "system", content: systemPrompt }, ...messages],
+        n_predict: 112,
+        temperature: 0.4,
+        top_p: 0.9,
+        top_k: 40,
+        penalty_repeat: 1.15,
+        enable_thinking: false,
+        force_pure_content: true,
+        stop: [
+          "\n\n",
+          "<|im_end|>",
+          "<|endoftext|>",
+          "<|im_start|>",
+          "<|eot_id|>",
+          "<|end_of_text|>",
+        ],
+        chat_template_kwargs: { enable_thinking: false },
+      },
+      onToken
+        ? (data) => {
+            accumulated = data.accumulated_text ?? accumulated + (data.token ?? "");
+            const cleaned = cleanStreamingText(accumulated);
+            if (cleaned && cleaned !== lastEmitted) {
+              lastEmitted = cleaned;
+              onToken(cleaned);
+            }
+          }
+        : undefined,
+    ),
   );
 
-  let reply = stripThinkTags(text);
+  if (__DEV__) {
+    console.log(
+      `[chat] eval=${completionResult.tokens_evaluated ?? "?"} pred=${completionResult.tokens_predicted ?? "?"} prompt_ms=${Math.round(completionResult.timings?.prompt_ms ?? 0)} pred_ms=${Math.round(completionResult.timings?.predicted_ms ?? 0)}`,
+    );
+  }
+
+  const { text } = completionResult;
+
+  let reply = formatChatReply(text) || CHAT_ERROR_REPLY;
 
   // The reply itself may suggest ingredients ("try niacinamide...") for a
   // product question that had none to start with: show examples for those.
@@ -573,4 +714,9 @@ export async function generateChatReply(
   };
 }
 
-export { preloadLlama, releaseLlama } from "./llama";
+export {
+  preloadLlama,
+  preloadLlamaIfDownloaded,
+  releaseLlama,
+  stopActiveCompletion,
+} from "./llama";

@@ -1,4 +1,3 @@
-import type { Dermatologist } from "./schema";
 import type { PhProduct, ProductWithImage } from "./knowledge";
 
 /** A clinic/hospital shown as a card inside the chat. */

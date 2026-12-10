@@ -3,7 +3,7 @@ import type { ChatUserContext, ChatTurn } from "@/types/chat";
 /** Philippines-focused web search utilities. */
 
 const DDG_LITE_URL = "https://lite.duckduckgo.com/lite/";
-const SEARCH_TIMEOUT_MS = 8_000;
+const SEARCH_TIMEOUT_MS = 3_500;
 
 // Philippine-specific query modifiers for better local results
 const PH_SITES = [

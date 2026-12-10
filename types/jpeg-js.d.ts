@@ -16,9 +16,8 @@ declare module "jpeg-js" {
     maxMemoryUsageInMB?: number;
   }
 
-  interface EncodeOptions {
-    // unused, quality is passed as second argument
-  }
+  // Unused: quality is passed as the second argument to encode().
+  type EncodeOptions = Record<string, never>;
 
   function decode(jpegData: Uint8Array, opts?: DecodeOptions): JpegBuffer;
   function encode(

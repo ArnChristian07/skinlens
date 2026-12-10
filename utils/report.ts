@@ -92,8 +92,6 @@ export async function generateSkinReportHtml(): Promise<string> {
 
   const name = userProfile?.first_name || userProfile?.username || "SkinLens User";
 
-  const userImageUrl = userProfile?.face_image_url ?? null;
-
   const profileRows = [
     // Email intentionally omitted: the report goes to clinics, which don't
     // need it (data minimisation — see the booking consent toggle).

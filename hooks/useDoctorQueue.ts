@@ -63,6 +63,8 @@ export function useDoctorQueue() {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      // A request counter, not a DOM ref — reading its latest value here is intended.
+      // eslint-disable-next-line react-hooks/exhaustive-deps
       requestIdRef.current++; // invalidate anything in flight
     };
   }, []);

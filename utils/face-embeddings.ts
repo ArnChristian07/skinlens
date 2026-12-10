@@ -24,6 +24,8 @@ let faceModel: Awaited<ReturnType<typeof loadTensorflowModel>> | null = null;
 async function getFaceModel() {
   if (!faceModel) {
     console.log(`[SkinLens][FaceID] ${new Date().toISOString()} loading mobilefacenet.tflite`);
+    // Metro bundles binary assets only through a static require().
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
     const asset = Asset.fromModule(require("@/assets/models/mobilefacenet.tflite"));
     await asset.downloadAsync();
     const uri = asset.localUri ?? asset.uri;

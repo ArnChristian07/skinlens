@@ -25,9 +25,6 @@ import {
   getVerificationEmbedding,
   parseEmbedding,
 } from "@/utils/face-embeddings";
-
-// TEMP: face verification during scans is switched off. Set back to true to re-enable.
-const FACE_VERIFICATION_ENABLED = false;
 import type { ClassificationResult } from "@/types/skin";
 import { ScreenGradient } from "@/components/ScreenGradient";
 import {
@@ -37,6 +34,9 @@ import {
   prettyLabel as toPretty,
   usesModelSeverity,
 } from "@/utils/detection-score";
+
+// Toggle face verification during scans.
+const FACE_VERIFICATION_ENABLED = true;
 
 const steps = stepsData.analyzing;
 

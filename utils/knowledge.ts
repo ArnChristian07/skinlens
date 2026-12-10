@@ -109,9 +109,10 @@ const QUESTION_CONCERN_HINTS: [SkinCondition, RegExp][] = [
 ];
 
 // The on-device model has a ~2048-token context shared by system prompt, profile, knowledge and
-// history — unbounded retrieval would crowd out the conversation.
-const MAX_PROMPT_INGREDIENTS = 8;
-const MAX_PROMPT_PRODUCTS = 4;
+// history — keep per-turn retrieval compact so prefill stays fast.
+const MAX_PROMPT_INGREDIENTS = 3;
+const MAX_PROMPT_PRODUCTS = 2;
+const MAX_INGREDIENT_DESC_CHARS = 90;
 
 export function formatKnowledgeForPrompt(
   condition: string,
@@ -190,9 +191,11 @@ export function formatKnowledgeForPrompt(
       // Evidence tag so the model can say how well-supported an ingredient is, and not oversell
       // "limited evidence" ones.
       const level = evidenceFor(ing.name)?.level;
-      lines.push(
-        `- ${ing.name}${level ? ` [evidence: ${EVIDENCE_LABEL[level]}]` : ""}: ${ing.description}`,
-      );
+      const desc =
+        ing.description.length > MAX_INGREDIENT_DESC_CHARS
+          ? `${ing.description.slice(0, MAX_INGREDIENT_DESC_CHARS - 1).trimEnd()}…`
+          : ing.description;
+      lines.push(`- ${ing.name}${level ? ` [${EVIDENCE_LABEL[level]}]` : ""}: ${desc}`);
     }
   }
 

@@ -96,7 +96,7 @@ export function getLlamaPerfConfig(tier?: DeviceTier): LlamaPerfConfig {
         n_batch: 512,
         n_ubatch: 256,
         n_predict: 1400,
-        use_mlock: true,
+        use_mlock: false,
         top_k: 40,
       };
     case "mid":
@@ -108,7 +108,7 @@ export function getLlamaPerfConfig(tier?: DeviceTier): LlamaPerfConfig {
         n_batch: 512,
         n_ubatch: 256,
         n_predict: 1300,
-        use_mlock: true,
+        use_mlock: false,
         top_k: 40,
       };
   }

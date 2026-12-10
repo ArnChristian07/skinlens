@@ -550,8 +550,8 @@ export async function getLlamaContext(
           // Skip memory-hungry weight repacking buffers on low-end devices.
           no_extra_bufts: perf.tier === "low",
           flash_attn_type: "auto",
-          cache_type_k: "q8_0",
-          cache_type_v: "q8_0",
+          cache_type_k: perf.tier === "low" ? "q8_0" : "f16",
+          cache_type_v: perf.tier === "low" ? "q8_0" : "f16",
         });
         llamaContext = ctx;
         return ctx;
@@ -606,6 +606,32 @@ export async function preloadLlama(onProgress?: ModelDownloadProgress) {
   // Awaited (not fire-and-forget): a background warmup completion would race the first real
   // generation on the shared context and empty it.
   await warmupLlama();
+}
+
+/**
+ * Best-effort preload when the model file is already complete on disk.
+ * Never triggers a download when missing or partial.
+ */
+export async function preloadLlamaIfDownloaded(): Promise<void> {
+  try {
+    const bytes = await getModelBytes();
+    const persisted = await loadPersistedDownloadState();
+    if (!isComplete(bytes, persisted?.totalBytes ?? null)) return;
+    await getLlamaContext();
+    await warmupLlama();
+  } catch {
+    // Best-effort preload only; real chat turns handle errors if needed.
+  }
+}
+
+/** Abort any in-flight completion on the loaded context (best-effort). */
+export async function stopActiveCompletion(): Promise<void> {
+  if (!llamaContext) return;
+  try {
+    await llamaContext.stopCompletion();
+  } catch {
+    // Ignore stop errors if no completion is active.
+  }
 }
 
 export type LlamaDiagnosis = {

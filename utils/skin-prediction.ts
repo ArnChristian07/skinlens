@@ -21,6 +21,7 @@ async function getModel() {
     );
     // Resolve bundled asset to a file:// URI that works in both dev (http) and release (embedded)
     // builds.
+    // eslint-disable-next-line @typescript-eslint/no-require-imports -- Metro needs a static require() for assets
     const asset = Asset.fromModule(require("@/assets/models/detection_model.tflite"));
     await asset.downloadAsync();
     // localUri is file:// on device after download; fall back to uri (http in dev).

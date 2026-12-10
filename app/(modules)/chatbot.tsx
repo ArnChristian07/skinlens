@@ -12,7 +12,7 @@ import {
 import { Text } from "@/components/Text";
 import { useFocusEffect, useRouter } from "expo-router";
 import { LinearGradient } from "expo-linear-gradient";
-import { Send } from "lucide-react-native";
+import { Send, Square } from "lucide-react-native";
 
 import TypewriterText from "@/components/TypewriterText";
 import TypingDots from "@/components/TypingDots";
@@ -29,7 +29,13 @@ import { bubbleIn, enterUp, fadeIn, fadeOut, popIn, PressableScale } from "@/com
 import { useChatUserContext } from "@/hooks/useChatUserContext";
 import type { ChatMessage, ChatTurn, ChatUserContext } from "@/types/chat";
 import type { ProductWithImage } from "@/types/knowledge";
-import { CHAT_ERROR_REPLY, generateChatReply, type ChatReply } from "@/utils/chat-assistant";
+import {
+  CHAT_ERROR_REPLY,
+  generateChatReply,
+  preloadLlamaIfDownloaded,
+  stopActiveCompletion,
+  type ChatReply,
+} from "@/utils/chat-assistant";
 import { isNearbyClinicIntent } from "@/utils/nearby-derma";
 import { ScreenGradient } from "@/components/ScreenGradient";
 
@@ -59,11 +65,21 @@ export default function Chatbot() {
   const [messages, setMessages] = useState<ChatMessage[]>(INITIAL_MESSAGES);
   const [input, setInput] = useState("");
   const [isThinking, setIsThinking] = useState(false);
+  const [isStreaming, setIsStreaming] = useState(false);
   const [thinkingLabel, setThinkingLabel] = useState("Thinking");
   const [downloadNotice, setDownloadNotice] = useState<string | null>(null);
   const scrollRef = useRef<ScrollView>(null);
   const downloadToastShown = useRef(false);
   const msgCountRef = useRef(0);
+
+  // Preload & warm up the offline model if already downloaded, and abort any
+  // active generation when leaving the screen.
+  useEffect(() => {
+    void preloadLlamaIfDownloaded();
+    return () => {
+      void stopActiveCompletion();
+    };
+  }, []);
 
   // Re-read profile/scan data whenever the screen regains focus so a scan
   // taken after opening chat is reflected in the next answer.
@@ -116,6 +132,9 @@ export default function Chatbot() {
     const nextMessages = [...messages, userMessage];
     setMessages(nextMessages);
     setIsThinking(true);
+    setIsStreaming(false);
+    const assistantId = `${Date.now()}-assistant`;
+    let streamed = false;
     try {
       const history: ChatTurn[] = nextMessages.map((m) => ({
         role: m.role,
@@ -130,31 +149,63 @@ export default function Chatbot() {
             showDownloadNotice("AI model is downloading. This may take a moment...");
           }
         },
+        (partialText) => {
+          if (!streamed) {
+            streamed = true;
+            setIsStreaming(true);
+            setMessages((prev) => [
+              ...prev,
+              {
+                id: assistantId,
+                role: "assistant",
+                content: partialText,
+                animate: false,
+              },
+            ]);
+          } else {
+            setMessages((prev) =>
+              prev.map((m) => (m.id === assistantId ? { ...m, content: partialText } : m)),
+            );
+          }
+        },
       );
       setThinkingLabel("Thinking");
       const assistantMessage: ChatMessage = {
-        id: `${Date.now()}-assistant`,
+        id: assistantId,
         role: "assistant",
         content: reply.text,
-        animate: true,
+        animate: !streamed,
         relatedProducts: reply.productCards as ProductWithImage[] | undefined,
         phProducts: reply.phProducts,
         clinics: reply.clinics,
         evidence: reply.evidence,
       };
-      setMessages((prev) => [...prev, assistantMessage]);
+      if (streamed) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? assistantMessage : m)),
+        );
+      } else {
+        setMessages((prev) => [...prev, assistantMessage]);
+      }
     } catch (error) {
       console.error("Chat generation failed:", error);
-      setMessages((prev) => [
-        ...prev,
-        {
-          id: `${Date.now()}-error`,
-          role: "assistant",
-          content: CHAT_ERROR_REPLY,
-          animate: true,
-        },
-      ]);
+      if (streamed) {
+        setMessages((prev) =>
+          prev.map((m) => (m.id === assistantId ? { ...m, content: CHAT_ERROR_REPLY } : m)),
+        );
+      } else {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: `${Date.now()}-error`,
+            role: "assistant",
+            content: CHAT_ERROR_REPLY,
+            animate: true,
+          },
+        ]);
+      }
     } finally {
+      setIsStreaming(false);
       setIsThinking(false);
     }
   };
@@ -183,27 +234,46 @@ export default function Chatbot() {
         editable={!isThinking}
         onSubmitEditing={() => sendMessage()}
       />
-      <PressableScale
-        onPress={() => sendMessage()}
-        disabled={!input.trim() || isThinking}
-        activeScale={0.88}
-        accessibilityRole="button"
-        accessibilityLabel="Send message"
-        className="h-10 w-10 rounded-full items-center justify-center overflow-hidden"
-      >
-        <LinearGradient
-          colors={
-            !input.trim() || isThinking
-              ? [theme.colors.primarySoft, theme.colors.primarySoft]
-              : [...theme.gradients.icon]
-          }
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          className="h-10 w-10 items-center justify-center"
+      {isThinking ? (
+        <PressableScale
+          onPress={() => void stopActiveCompletion()}
+          activeScale={0.88}
+          accessibilityRole="button"
+          accessibilityLabel="Stop generating"
+          className="h-10 w-10 rounded-full items-center justify-center overflow-hidden"
         >
-          <Send size={16} color={!input.trim() || isThinking ? theme.colors.primary : "#FFFFFF"} />
-        </LinearGradient>
-      </PressableScale>
+          <LinearGradient
+            colors={[...theme.gradients.dark]}
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            className="h-10 w-10 items-center justify-center"
+          >
+            <Square size={14} color="#FFFFFF" fill="#FFFFFF" />
+          </LinearGradient>
+        </PressableScale>
+      ) : (
+        <PressableScale
+          onPress={() => sendMessage()}
+          disabled={!input.trim()}
+          activeScale={0.88}
+          accessibilityRole="button"
+          accessibilityLabel="Send message"
+          className="h-10 w-10 rounded-full items-center justify-center overflow-hidden"
+        >
+          <LinearGradient
+            colors={
+              !input.trim()
+                ? [theme.colors.primarySoft, theme.colors.primarySoft]
+                : [...theme.gradients.icon]
+            }
+            start={{ x: 0, y: 0 }}
+            end={{ x: 1, y: 1 }}
+            className="h-10 w-10 items-center justify-center"
+          >
+            <Send size={16} color={!input.trim() ? theme.colors.primary : "#FFFFFF"} />
+          </LinearGradient>
+        </PressableScale>
+      )}
     </View>
   );
   const renderMessage = (message: ChatMessage) => {
@@ -364,7 +434,7 @@ export default function Chatbot() {
           <View className="flex-col gap-3">
             {messages.map(renderMessage)}
 
-            {isThinking && (
+            {isThinking && !isStreaming && (
               <Animated.View
                 entering={fadeIn}
                 exiting={fadeOut}
