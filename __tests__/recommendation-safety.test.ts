@@ -194,10 +194,10 @@ describe("after-scan survey questions", () => {
     }
   });
 
-  it("survey questions use an 11-week window (dermatologist guidance), never 7 days", () => {
+  it("survey questions use an 11-day window (dermatologist guidance), never 7 days", () => {
     for (const qs of Object.values(SURVEYS)) {
       for (const q of qs.filter((x) => ["severity", "itch_level", "flaking_days"].includes(x.id))) {
-        expect(q.label).toMatch(/past 11 weeks/i);
+        expect(q.label).toMatch(/past 11 days/i);
       }
       for (const q of qs) expect(q.label).not.toMatch(/7 days/i);
     }

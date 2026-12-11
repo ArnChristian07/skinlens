@@ -36,7 +36,7 @@ import {
 } from "@/utils/detection-score";
 
 // Toggle face verification during scans.
-const FACE_VERIFICATION_ENABLED = true;
+const FACE_VERIFICATION_ENABLED = false;
 
 const steps = stepsData.analyzing;
 

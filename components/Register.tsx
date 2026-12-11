@@ -368,7 +368,7 @@ export default function Register() {
               />
             </View>
             <Text className="text-xs" style={{ color: theme.colors.muted }}>
-              Ask your clinic admin for a code (website Admin → Invite codes).
+              Ask your clinic admin for a code.
             </Text>
           </View>
         ) : null}
