@@ -15,6 +15,8 @@ $abi = (& adb @adbArgs shell getprop ro.product.cpu.abi).Trim()
 if (-not $abi) { throw 'No device found. Run: adb connect <ip:port>' }
 Write-Host "Building for $abi" -ForegroundColor Cyan
 
+if (-not $env:NODE_ENV) { $env:NODE_ENV = 'production' }
+
 Push-Location "$root\android"
 try {
   .\gradlew.bat assembleRelease `

@@ -71,6 +71,7 @@
         }
       ],
       "./plugins/withOpenCL",
+      "./plugins/withFastAndroidBuild",
       "expo-sharing",
       "expo-web-browser",
       "@react-native-community/datetimepicker",
